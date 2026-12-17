@@ -1,0 +1,76 @@
+// Turns cumulative samples into rates and totals per step.
+
+export function readLog(text) {
+  const samples = [];
+  let self = null;
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue; // The last line can be cut off when the sampler is killed.
+    }
+    if (row.self) self = row.self;
+    else samples.push(row);
+  }
+  return { samples, self };
+}
+
+const round = (v, digits = 1) => Number(v.toFixed(digits));
+
+/** One point per interval. `t` is the end of the interval and `dt` its length, both in ms. */
+export function toPoints(samples) {
+  const points = [];
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const dt = b.t - a.t;
+    if (dt <= 0) continue;
+    const perSecond = (key) => Math.max(0, Math.round(((b[key] - a[key]) * 1000) / dt));
+    const ticks = b.cpuTotal - a.cpuTotal;
+    const waiting = (key) =>
+      a.psi[key] === null || b.psi[key] === null
+        ? null
+        : round(Math.min(100, (b.psi[key] - a.psi[key]) / dt / 10));
+    points.push({
+      t: b.t,
+      dt,
+      cpu: ticks > 0 ? round((100 * (b.cpuBusy - a.cpuBusy)) / ticks) : 0,
+      mem: b.memUsed,
+      rx: perSecond("rx"),
+      tx: perSecond("tx"),
+      read: perSecond("read"),
+      write: perSecond("write"),
+      waitCpu: waiting("cpu"),
+      waitMemory: waiting("memory"),
+      waitIo: waiting("io"),
+    });
+  }
+  return points;
+}
+
+/** A point belongs to the step that was running in the middle of its interval. */
+export function pointsIn(points, start, end) {
+  return points.filter((p) => {
+    const middle = p.t - p.dt / 2;
+    return middle >= start && middle < end;
+  });
+}
+
+export function summarize(points) {
+  if (points.length === 0) return null;
+  const time = points.reduce((sum, p) => sum + p.dt, 0);
+  const mean = (key) => points.reduce((sum, p) => sum + p[key] * p.dt, 0) / time;
+  const max = (key) => points.reduce((m, p) => Math.max(m, p[key]), 0);
+  const total = (key) => points.reduce((sum, p) => sum + (p[key] * p.dt) / 1000, 0);
+  return {
+    cpuMean: mean("cpu"),
+    cpuMax: max("cpu"),
+    memMax: max("mem"),
+    rx: total("rx"),
+    tx: total("tx"),
+    read: total("read"),
+    write: total("write"),
+  };
+}

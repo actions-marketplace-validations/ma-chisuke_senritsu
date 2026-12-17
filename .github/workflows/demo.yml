@@ -1,0 +1,61 @@
+name: demo
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  known-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: ma-chisuke/senritsu@main
+      - name: Idle for 8s
+        run: sleep 8
+      - name: One core for 10s
+        run: timeout 10 sh -c 'while :; do :; done' || true
+      - name: All cores for 10s
+        run: |
+          for _ in $(seq "$(nproc)"); do timeout 10 sh -c 'while :; do :; done' & done
+          wait
+      - name: Hold 4 GB for 8s
+        run: python3 -c "import time; b = bytearray(4 * 10**9); b[::4096] = b'x' * len(range(0, len(b), 4096)); time.sleep(8)"
+      - name: Write 3 GB
+        run: dd if=/dev/zero of="$RUNNER_TEMP/big" bs=1M count=3000 oflag=direct
+      - name: Download about 1 GB
+        run: for _ in 1 2 3 4 5; do curl -sSL -o /dev/null https://dl.google.com/go/go1.25.0.src.tar.gz -o /dev/null https://dl.google.com/go/go1.25.0.linux-amd64.tar.gz -o /dev/null https://dl.google.com/go/go1.25.0.windows-amd64.zip -o /dev/null https://dl.google.com/go/go1.25.0.darwin-arm64.tar.gz; done
+  go-project:
+    strategy:
+      matrix:
+        go: [stable]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: ma-chisuke/senritsu@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ma-chisuke/kortopi
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Download modules
+        run: go mod download
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Compile tests
+        run: go test -run '^$' ./...
+  without-permission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: ma-chisuke/senritsu@main
+      - run: sleep 5

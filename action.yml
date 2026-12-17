@@ -1,0 +1,23 @@
+name: senritsu
+description: See which step uses the runner's CPU, memory, network and disk, on one timeline.
+branding:
+  icon: activity
+  color: blue
+inputs:
+  token:
+    description: "Token used to read the step times of this job. Needs `actions: read` in private repositories."
+    default: ${{ github.token }}
+  job-id:
+    description: Numeric ID of this job. Leave the default.
+    default: ${{ job.check_run_id }}
+  interval-seconds:
+    description: Seconds between samples.
+    default: "1"
+  retention-days:
+    description: Days to keep the HTML report. Defaults to the repository setting.
+    default: ""
+runs:
+  using: node24
+  main: dist/main.js
+  post: dist/post.js
+  post-if: always()

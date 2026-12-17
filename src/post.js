@@ -1,0 +1,97 @@
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DefaultArtifactClient } from "@actions/artifact";
+import * as core from "@actions/core";
+import { renderReport } from "./report.js";
+import { readLog, toPoints } from "./stats.js";
+import { loadJob, toSteps } from "./steps.js";
+import { renderSummary } from "./summary.js";
+
+const env = process.env;
+
+async function stopSampler(pid) {
+  try {
+    process.kill(pid, "SIGTERM");
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      process.kill(pid, 0); // Throws once the process is gone.
+    }
+  } catch {
+    // Already stopped.
+  }
+}
+
+async function upload(html, job, dir) {
+  // The file name becomes the artifact name, so it has to be unique in the run.
+  const safe = job.replace(/[^\p{L}\p{N}.-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+  const file = join(dir, `senritsu-${safe}-${env.GITHUB_RUN_ATTEMPT}.html`);
+  writeFileSync(file, html);
+  const retentionDays = Number(core.getInput("retention-days")) || undefined;
+  const { id } = await new DefaultArtifactClient().uploadArtifact(
+    "senritsu",
+    [file],
+    dirname(file),
+    { skipArchive: true, retentionDays },
+  );
+  return `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/artifacts/${id}`;
+}
+
+async function run() {
+  const file = core.getState("file");
+  if (!file) return;
+  const now = Date.now();
+  await stopSampler(Number(core.getState("pid")));
+  const { samples, self } = readLog(readFileSync(file, "utf8"));
+  const points = toPoints(samples);
+  if (points.length === 0) {
+    core.warning("senritsu recorded no samples.");
+    return;
+  }
+
+  let job;
+  let note = "";
+  try {
+    job = await loadJob(core.getInput("token"), core.getInput("job-id"));
+  } catch (error) {
+    note =
+      error.status === 403 || error.status === 404
+        ? "Steps are missing because the token cannot read this run. Add `actions: read` to the job's `permissions`."
+        : `Steps are missing: ${error.message}`;
+    core.warning(note);
+  }
+  const steps = toSteps(job?.steps ?? [], now);
+  const last = samples.at(-1);
+  const data = {
+    job: job?.name ?? env.GITHUB_JOB,
+    workflow: env.GITHUB_WORKFLOW,
+    repository: env.GITHUB_REPOSITORY,
+    runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
+    start: Math.min(samples[0].t, ...steps.map((s) => s.start)),
+    end: last.t,
+    cores: last.cores,
+    memTotal: last.memTotal,
+    points,
+    steps,
+    note,
+  };
+
+  let url = "";
+  try {
+    url = await upload(renderReport(data), data.job, env.RUNNER_TEMP);
+    core.info(`Timeline: ${url}`);
+  } catch (error) {
+    core.warning(`The timeline could not be uploaded: ${error.message}`);
+  }
+  appendFileSync(env.GITHUB_STEP_SUMMARY, renderSummary(data, url));
+  if (self) {
+    core.info(
+      `Recording used ${Math.round(self.cpuMs)} ms of CPU time and ${Math.round(self.rssBytes / 1e6)} MB of memory.`,
+    );
+  }
+}
+
+try {
+  await run();
+} catch (error) {
+  core.warning(`senritsu failed: ${error.message}`);
+}

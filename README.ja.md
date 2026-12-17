@@ -1,0 +1,75 @@
+# senritsu
+
+[English](README.md)
+
+senritsu は、GitHub Actions のジョブで、どのステップが runner の CPU・メモリ・ネットワーク・ディスクを使っているかを見せるアクションである。
+ステップとリソースを1本の時間軸にそろえて並べるので、遅いステップが CPU・ネットワーク・ディスクのどれを待っているのかを見分けやすい。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
+  <img alt="レポートの画面。上に Go のビルドのステップが並び、その下に CPU・メモリ・ネットワーク・ディスクのグラフが同じ時間軸で並ぶ。ビルドの間、CPU は100%近くで推移している。" src="docs/report-light.png">
+</picture>
+
+> [!NOTE]
+> senritsu は試作の段階で、リリースはまだない。レポートの形や入力は変わることがある。
+
+## 使い方
+
+ジョブの先頭に1ステップ足す。
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ma-chisuke/senritsu@main
+      # 以降は普段のステップ
+```
+
+プライベートリポジトリでは、ステップの時刻を読む権限もジョブに要る。
+
+```yaml
+    permissions:
+      contents: read
+      actions: read
+```
+
+権限がないときもグラフは出るが、ステップごとには区切られない。
+
+## 出力
+
+ジョブが終わると、次の2つが実行結果に加わる。
+
+- **job summary の表**：ステップごとの時間と、CPU・メモリ・ネットワーク・ディスクの使用量。
+- **HTML のレポート**：job summary のリンクから、展開せずにブラウザで開ける。グラフにマウスを乗せると値が出る。ステップを選ぶか、グラフの上をドラッグすると、その範囲を拡大する。
+
+レポートは、使っているリポジトリの artifact として保存される。senritsu がほかのサービスにデータを送ることはない。
+
+## 入力
+
+| 名前 | 既定 | 内容 |
+|---|---|---|
+| `interval-seconds` | `1` | 計測の間隔（秒） |
+| `retention-days` | リポジトリの設定 | HTML のレポートを残す日数 |
+| `token` | `github.token` | ステップの時刻を読むトークン |
+
+## 制約
+
+- 対応するのは Linux の runner だけである。ほかの runner では警告を出し、何も記録しない。
+- GitHub が返すステップの時刻は秒単位なので、ステップの境目は最大1秒ほどずれる。1秒未満のステップはほとんど測れず、その使用量は隣のステップに入る。
+- 同時に動くステップはレポートの上で重なり、使用量をステップごとに分けられない。
+- メモリ不足などで runner ごと落ちると、レポートは残らない。
+
+senritsu に問題が起きても、警告を出すだけでジョブは失敗しない。
+
+## 開発
+
+```sh
+npm ci
+npm test
+npm run build   # dist/ を作る。dist/ もコミットする
+```
+
+## ライセンス
+
+[MIT](LICENSE)。同梱しているパッケージは [dist/THIRD_PARTY_LICENSES.txt](dist/THIRD_PARTY_LICENSES.txt) に挙げている。

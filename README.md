@@ -1,0 +1,75 @@
+# senritsu
+
+[日本語](README.ja.md)
+
+senritsu shows which step of a GitHub Actions job uses the runner's CPU, memory, network and disk.
+Every step and every resource share one time axis, so you can see at a glance whether a slow step is waiting for the CPU, the network or the disk.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
+  <img alt="A report: the steps of a Go build run along the top, with CPU, memory, network and disk charts below them on the same time axis. CPU stays near 100% during the build." src="docs/report-light.png">
+</picture>
+
+> [!NOTE]
+> senritsu is an early prototype. There is no release yet, and the report and the inputs can still change.
+
+## Usage
+
+Add one step at the start of the job:
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ma-chisuke/senritsu@main
+      # your usual steps
+```
+
+In a private repository, the job also needs permission to read its own step times:
+
+```yaml
+    permissions:
+      contents: read
+      actions: read
+```
+
+Without it, the report still has the charts, but they are not divided into steps.
+
+## What you get
+
+When the job ends, senritsu adds two things to the run:
+
+- **A table in the job summary** with the time, CPU, memory, network and disk use of each step.
+- **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in.
+
+The report is an artifact of your own repository. senritsu sends nothing to any other service.
+
+## Inputs
+
+| Name | Default | Description |
+|---|---|---|
+| `interval-seconds` | `1` | Seconds between samples |
+| `retention-days` | repository setting | Days to keep the HTML report |
+| `token` | `github.token` | Token used to read the step times |
+
+## Limits
+
+- Only Linux runners are supported. On other runners, senritsu prints a warning and records nothing.
+- GitHub reports step times in whole seconds, so the line between two steps can be off by up to about a second. Steps shorter than a second are usually not measured, and their use is counted in a neighboring step.
+- Steps that run at the same time overlap in the report, and their resource use cannot be told apart.
+- If the runner itself dies, for example when it runs out of memory, there is no report.
+
+A problem in senritsu never fails your job: it ends as a warning.
+
+## Development
+
+```sh
+npm ci
+npm test
+npm run build   # writes dist/, which is committed
+```
+
+## License
+
+[MIT](LICENSE). The bundled packages are listed in [dist/THIRD_PARTY_LICENSES.txt](dist/THIRD_PARTY_LICENSES.txt).

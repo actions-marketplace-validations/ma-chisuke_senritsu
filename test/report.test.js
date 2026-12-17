@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderChart } from "../src/chart.js";
+import { parseSample } from "../src/proc.js";
+import { pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
+import { toSteps } from "../src/steps.js";
+import { renderSummary, sparkline } from "../src/summary.js";
+
+const raw = (busy, idle, rx, sectors) => ({
+  stat: `cpu  ${busy} 0 0 ${idle} 0 0 0 0 0 0\ncpu0 1 0 0 1 0 0 0 0 0 0\ncpu1 1 0 0 1 0 0 0 0 0 0\nintr 1`,
+  meminfo: "MemTotal:       1000 kB\nMemFree:  100 kB\nMemAvailable:    400 kB\n",
+  net: `h\nh\n    lo: 999 0 0 0 0 0 0 0 999 0\n  eth0: ${rx} 0 0 0 0 0 0 0 10 0\n`,
+  disk: `8 0 sda 1 0 ${sectors} 0 1 0 4 0 0 0 0\n8 1 sda1 1 0 ${sectors} 0 1 0 4 0 0 0 0\n`,
+  psiCpu: "some avg10=0.00 avg60=0.00 avg300=0.00 total=500000\n",
+  psiMemory: "",
+  psiIo: "",
+});
+
+test("turns counters into rates, without loopback and partitions", () => {
+  const [p] = toPoints([parseSample(raw(0, 0, 0, 0), 1000), parseSample(raw(150, 50, 4000, 8), 3000)]);
+  assert.equal(p.cpu, 75);
+  assert.equal(p.mem, 600 * 1024);
+  assert.equal(p.rx, 2000);
+  assert.equal(p.read, 2048);
+  assert.equal(p.waitCpu, 0);
+  assert.equal(p.waitMemory, null);
+});
+
+test("gives each point to the step that covers the middle of its interval", () => {
+  const points = [1000, 2000, 3000].map((t) => ({ t, dt: 1000, cpu: t / 100, mem: 1, rx: 10, tx: 0, read: 0, write: 0 }));
+  const inStep = pointsIn(points, 1000, 3000);
+  assert.deepEqual(inStep.map((p) => p.t), [2000, 3000]);
+  assert.equal(summarize(inStep).cpuMean, 25);
+  assert.equal(summarize(inStep).rx, 20);
+  assert.equal(summarize([]), null);
+});
+
+test("ignores a log line that was cut off", () => {
+  assert.equal(readLog('{"t":1}\n{"t":').samples.length, 1);
+});
+
+test("closes the running step at the end and drops this post step and steps that have not started", () => {
+  const steps = toSteps(
+    [
+      { name: "a", started_at: "2026-01-01T00:00:00Z", completed_at: "2026-01-01T00:00:05Z", conclusion: "failure" },
+      { name: "Run o/b@3d3c42e5aac5ba805825da76410c181273ba90b1", started_at: "2026-01-01T00:00:05Z", completed_at: null },
+      { name: "c", started_at: null },
+      { name: "Post Run this", status: "in_progress", started_at: "2026-01-01T00:00:09Z" },
+    ],
+    Date.parse("2026-01-01T00:00:09.500Z"),
+  );
+  assert.deepEqual(steps.map((s) => [s.name, (s.end - s.start) / 1000, s.failed]), [["a", 5, true], ["Run o/b@3d3c42e", 4, false]]);
+});
+
+const hostile = `</script><img src=x onerror=alert(1)> | \`x\``;
+const data = {
+  job: hostile, workflow: "w", repository: "o/r", runUrl: "u", start: 0, end: 3000, cores: 4, memTotal: 16e9, note: "",
+  points: [1000, 2000, 3000].map((t) => ({ t, dt: 1000, cpu: 100, mem: 8e9, rx: 1, tx: 1, read: 1, write: 1 })),
+  steps: [{ name: hostile, start: 0, end: 3000, failed: false }],
+};
+
+test("step names cannot break out of the chart or the summary", () => {
+  assert.ok(!renderChart(data, { width: 1000 }).includes("<img"));
+  const row = renderSummary(data, "").split("\n").find((l) => l.includes("3s |"));
+  assert.ok(!row.includes("<img"));
+  assert.equal(row.split("|").length, 9);
+});
+
+test("sparkline keeps its width", () => {
+  assert.equal(sparkline([0, 50, 100]), "▁▅█");
+  assert.equal(sparkline(Array(500).fill(100)).length, 16);
+});
