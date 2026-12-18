@@ -36,8 +36,9 @@ jobs:
         run: python3 -c "import time; b = bytearray(4 * 10**9); b[::4096] = b'x' * len(range(0, len(b), 4096)); time.sleep(8)"
       - name: Write 3 GB
         run: dd if=/dev/zero of="$RUNNER_TEMP/big" bs=1M count=3000 oflag=direct
-      - name: Write 2 GB in a container
-        run: docker run --rm -v "$RUNNER_TEMP:/out" ubuntu:24.04 dd if=/dev/zero of=/out/container bs=1M count=2000 oflag=direct
+      # 4 GB, so that the write takes longer than pulling the image even on a fast disk.
+      - name: Write 4 GB in a container
+        run: docker run --rm -v "$RUNNER_TEMP:/out" ubuntu:24.04 dd if=/dev/zero of=/out/container bs=1M count=4000 oflag=direct
       - name: Download about 1 GB
         run: for _ in 1 2 3 4 5; do curl -sSL -o /dev/null https://dl.google.com/go/go1.25.0.src.tar.gz -o /dev/null https://dl.google.com/go/go1.25.0.linux-amd64.tar.gz -o /dev/null https://dl.google.com/go/go1.25.0.windows-amd64.zip -o /dev/null https://dl.google.com/go/go1.25.0.darwin-arm64.tar.gz; done
   go-project:
@@ -173,3 +174,119 @@ jobs:
           wait
       - name: Wait for the sleep
         wait: sleeper
+  # The jobs below build and test real projects, to check the verdicts on work that was not made up for the demo.
+  node-project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nestjs/nest
+          ref: 5c944ceeb8eda6a2753b09dee5e712dd0cca1bdf # v12.7.3
+          path: project
+          persist-credentials: false
+      - name: Install packages
+        working-directory: project
+        run: npm ci --legacy-peer-deps # as the project's own CI installs
+      - name: Build
+        working-directory: project
+        run: npm run build
+      - name: Test
+        working-directory: project
+        run: npm test
+  rust-project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BurntSushi/ripgrep
+          ref: 669cb4c755db20b26c3af3d923c042ae224c7496 # 16.0.0
+          path: project
+          persist-credentials: false
+      - name: Download crates
+        working-directory: project
+        run: cargo fetch --locked
+      - name: Build
+        working-directory: project
+        run: cargo build --release --locked
+      - name: Test
+        working-directory: project
+        run: cargo test --locked
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gohugoio/hugo
+          ref: d01456ef2be475d6b4d8e23d76ae968609ce959a # v0.172.3
+          path: project
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t hugo project
+  postgres-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      # pgbench comes with the runner image, but it is not on the PATH.
+      - name: Find pgbench
+        run: ls -d /usr/lib/postgresql/*/bin | tail -1 >> "$GITHUB_PATH"
+      - name: Load 10 million rows
+        run: pgbench -i -s 100 postgres
+      - name: Read and write for 20s
+        run: pgbench -c 8 -j 4 -T 20 postgres
+      - name: Read only for 20s
+        run: pgbench -S -c 8 -j 4 -T 20 postgres
