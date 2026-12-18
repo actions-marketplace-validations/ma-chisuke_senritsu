@@ -2,12 +2,17 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DefaultArtifactClient } from "@actions/artifact";
 import * as core from "@actions/core";
+import { bytes } from "./format.js";
 import { renderReport } from "./report.js";
 import { readLog, toPoints } from "./stats.js";
 import { loadJob, toSteps } from "./steps.js";
-import { renderSummary } from "./summary.js";
+import { lowDisk, renderSummary } from "./summary.js";
 
 const env = process.env;
+const lowest = (values) => {
+  const known = values.filter((v) => v !== null && v !== undefined);
+  return known.length > 0 ? Math.min(...known) : null;
+};
 
 async function stopSampler(pid) {
   try {
@@ -41,7 +46,7 @@ async function run() {
   if (!file) return;
   const now = Date.now();
   await stopSampler(Number(core.getState("pid")));
-  const { samples, self } = readLog(readFileSync(file, "utf8"));
+  const { samples, self, meta } = readLog(readFileSync(file, "utf8"));
   const points = toPoints(samples);
   if (points.length === 0) {
     core.warning("senritsu recorded no samples.");
@@ -70,6 +75,9 @@ async function run() {
     end: last.t,
     cores: last.cores,
     memTotal: last.memTotal,
+    diskSize: last.diskSize,
+    diskFreeMin: lowest(samples.map((s) => s.diskFree)),
+    pressure: meta.pressure ?? "system",
     points,
     steps,
     note,
@@ -82,6 +90,7 @@ async function run() {
   } catch (error) {
     core.warning(`The timeline could not be uploaded: ${error.message}`);
   }
+  if (lowDisk(data)) core.warning(`The disk ran low on space: ${bytes(data.diskFreeMin)} was free at the lowest.`);
   appendFileSync(env.GITHUB_STEP_SUMMARY, renderSummary(data, url));
   if (self) {
     core.info(

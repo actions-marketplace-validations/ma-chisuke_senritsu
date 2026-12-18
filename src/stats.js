@@ -3,6 +3,7 @@
 export function readLog(text) {
   const samples = [];
   let self = null;
+  let meta = {};
   for (const line of text.split("\n")) {
     if (!line) continue;
     let row;
@@ -12,9 +13,10 @@ export function readLog(text) {
       continue; // The last line can be cut off when the sampler is killed.
     }
     if (row.self) self = row.self;
+    else if (row.meta) meta = row.meta;
     else samples.push(row);
   }
-  return { samples, self };
+  return { samples, self, meta };
 }
 
 const round = (v, digits = 1) => Number(v.toFixed(digits));
@@ -45,6 +47,7 @@ export function toPoints(samples) {
       waitCpu: waiting("cpu"),
       waitMemory: waiting("memory"),
       waitIo: waiting("io"),
+      diskUsed: b.diskFree === null ? null : b.diskSize - b.diskFree,
     });
   }
   return points;
