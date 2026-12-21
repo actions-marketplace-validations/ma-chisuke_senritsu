@@ -1,6 +1,6 @@
 {
   "name": "senritsu",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -15,5 +15,10 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
+  },
+  "overrides": {
+    "archiver-utils": {
+      "glob": "^15.0.9"
+    }
   }
 }
